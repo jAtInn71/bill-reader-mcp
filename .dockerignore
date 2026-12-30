@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+data/
+evals/samples/
+evals/results*.json
+evals/real/
+.DS_Store
+.git
+tests/
