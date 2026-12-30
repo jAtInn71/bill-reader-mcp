@@ -140,6 +140,8 @@ function drawSummary(s) {
   if (!s.totals.length) t.append(el("div",{className:"soft",textContent:"No bills to add up yet"}));
   for (const x of s.totals) t.append(el("div",{className:"big",textContent:money(x.total,x.currency)}), el("div",{className:"soft",textContent:`${x.bills} ${x.bills === 1 ? "bill" : "bills"}, including ${money(x.tax,x.currency)} tax`}));
   if (s.bills_not_reviewed) t.append(el("div",{className:"soft",textContent:`${s.bills_not_reviewed} not reviewed yet`}));
+  if (s.bills_left_out_no_date) t.append(el("div",{className:"soft",textContent:`${s.bills_left_out_no_date} left out because the date is missing`}));
+  if (s.possible_duplicates_counted.length) t.append(el("div",{className:"soft",textContent:`${s.possible_duplicates_counted.length} may be counted twice`}));
   if (s.bills_left_out_no_total) t.append(el("div",{className:"soft",textContent:`${s.bills_left_out_no_total} left out because the total is missing`}));
   if (s.due_soon) t.append(el("div",{className:"soft",textContent:`${s.due_soon} unpaid, overdue or due within 7 days`}));
   const c = $("chart"); c.replaceChildren();

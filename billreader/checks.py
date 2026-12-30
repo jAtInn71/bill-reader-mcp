@@ -1,4 +1,5 @@
 """Plain-code checks on a bill. AI can misread a digit; arithmetic catches many of those."""
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -9,6 +10,25 @@ TOLERANCE = Decimal("1.00")  # shops often round to the nearest rupee
 
 def _d(value: float | None) -> Decimal:
     return Decimal(str(value or 0))
+
+
+GSTIN = re.compile(r"\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]")
+DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def gstin_check_digit(first_14: str) -> str:
+    """The last character of an Indian GSTIN is calculated from the first 14."""
+    total = 0
+    for position, character in enumerate(first_14):
+        product = DIGITS.index(character) * (1 + position % 2)
+        total += product // 36 + product % 36
+    return DIGITS[-total % 36]
+
+
+def _gstin_is_wrong(tax_id: str | None) -> bool:
+    value = re.sub(r"[\s-]", "", tax_id or "").upper()
+    # State code 00 does not exist; the made-up sample bills use it.
+    return bool(GSTIN.fullmatch(value)) and value[:2] != "00" and gstin_check_digit(value[:14]) != value[14]
 
 
 def check_bill(bill: Bill, unclear_fields: list[str] | None = None, today: date | None = None) -> list[str]:
@@ -29,9 +49,17 @@ def check_bill(bill: Bill, unclear_fields: list[str] | None = None, today: date 
     if bill.items and all(i.amount is not None for i in bill.items):
         items_sum = sum((_d(i.amount) for i in bill.items), Decimal(0))
         targets = [_d(v) for v in (bill.subtotal, bill.total) if v is not None]
+        if bill.subtotal is None and bill.total is not None:
+            targets.append(_d(bill.total) - charges)
         if targets and min(abs(items_sum - t) for t in targets) > TOLERANCE:
             warnings.append(f"Items add up to {items_sum:.2f}, which matches neither the subtotal nor the total")
 
+    if bill.tax and bill.total and bill.tax > bill.total > 0:
+        warnings.append("Tax is more than the total")
+    if _gstin_is_wrong(bill.vendor_tax_id):
+        warnings.append("Tax number (GSTIN) has a wrong character")
+    if bill.bill_date and bill.bill_date < today - timedelta(days=3 * 365):
+        warnings.append("Bill date is more than 3 years ago")
     if bill.bill_date and bill.bill_date > today + timedelta(days=1):
         warnings.append("Bill date is in the future")
     if bill.bill_date and bill.due_date and bill.due_date < bill.bill_date:

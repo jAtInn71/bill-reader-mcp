@@ -24,7 +24,10 @@ photo or PDF ──> Claude reads it ──> arithmetic checks ──> person re
 
 ### Design choices
 
-- **AI output is not trusted.** Ordinary code checks the totals, and each bill stays "not reviewed" until a person saves it.
+- **AI output is not trusted.** Ordinary code checks the totals, the dates and the GSTIN check digit, and each bill stays "not reviewed" until a person saves it.
+- **A failed check triggers a second look.** The AI reads the bill again, the better reading is kept, and values that changed are marked for a person to check.
+- **The same bill is not counted twice.** MCP refuses a repeat unless told it is a separate purchase.
+- **Totals say what they leave out**, such as bills with no date, not reviewed or possibly repeated.
 - **Money is stored as whole paise/cents**, so sums have no rounding errors. Different currencies are never added together.
 - **Totals are calculated in SQL, not by the AI.**
 - **MCP has no delete tool**, and can only read files from one inbox folder.
@@ -58,9 +61,17 @@ For Claude Code, from this folder:
 claude mcp add bill-reader -e PYTHONPATH="$PWD" -- "$PWD/.venv/bin/python" -m billreader.mcp_server
 ```
 
-Tools: `add_bill`, `search_bills`, `get_bill`, `spending_summary`, `upcoming_dues`, `mark_bill_paid`, `read_bill_file`.
+| Tool | Job |
+|---|---|
+| `add_bill` | Save a bill read from an image in the chat |
+| `update_bill` | Correct only the fields that are wrong |
+| `search_bills`, `get_bill` | Find bills, see one in full |
+| `spending_summary` | Totals by category, shop or month |
+| `item_spending` | Total for one product, such as milk |
+| `upcoming_dues`, `mark_bill_paid` | What to pay, and what was paid |
+| `list_inbox`, `read_bill_file` | Read files from `data/inbox` (local only) |
 
-You can also share a bill image in the chat and ask Claude to save it. That uses `add_bill` and needs no API key. `read_bill_file` reads files in `data/inbox` and does need one.
+You can also share a bill image in the chat and ask Claude to save it. That uses `add_bill` and needs no API key. `read_bill_file` does need one.
 
 ## Tests and accuracy
 
@@ -70,7 +81,7 @@ You can also share a bill image in the chat and ask Claude to save it. That uses
 .venv/bin/python evals/run_eval.py --limit 5
 ```
 
-The accuracy test makes one paid AI call per bill. Results: **not measured yet**. Run it, then put your numbers here.
+The accuracy test makes one paid AI call per bill, or two when the checks fail. Results: **not measured yet**. Run it, then put your numbers here.
 
 The samples are computer-made (clean, tilted and poor quality) and easier than real bills. For a result you can quote, put 30 to 50 real bills with correct answers in `evals/real` and run with `--folder evals/real`. That folder is never committed.
 

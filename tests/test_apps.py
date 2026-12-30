@@ -94,7 +94,8 @@ def test_mcp_tools():
     async def run():
         async with Client(build_server(local=True)) as c:
             saved = (await c.call_tool("add_bill", {"bill": BILL | {"due_date": "2026-12-02"}})).structured_content
-            number = saved["id"]
+            assert saved["saved"]
+            number = saved["bill"]["id"]
             summary = (await c.call_tool("spending_summary", {"group_by": "month"})).structured_content
             assert summary["groups"][0]["name"] == "2026-12"
             assert "Tea" in str((await c.call_tool("search_bills", {"text": "tea"})).structured_content)
@@ -113,5 +114,64 @@ def test_mcp_starts_as_a_program():
         server = StdioServerParameters(command=sys.executable, args=["-m", "billreader.mcp_server"], cwd=str(ROOT),
                                        env=dict(os.environ))
         async with Client(server) as c:
-            assert len((await c.list_tools()).tools) == 7
+            assert len((await c.list_tools()).tools) == 10
     asyncio.run(run())
+
+
+def use_mcp(steps):
+    async def run():
+        async with Client(build_server(local=True)) as c:
+            async def call(name, **arguments):
+                result = await c.call_tool(name, arguments)
+                return result.content[0].text if result.is_error else result.structured_content
+            await steps(call)
+    asyncio.run(run())
+
+
+def test_mcp_does_not_save_the_same_bill_twice():
+    async def steps(call):
+        bill = BILL | {"invoice_number": "INV-7"}
+        first = await call("add_bill", bill=bill)
+        again = await call("add_bill", bill=bill | {"invoice_number": "inv 7"})
+        assert not again["saved"] and again["bill"]["id"] == first["bill"]["id"]
+        assert (await call("spending_summary"))["totals"][0]["total"] == 50
+        assert (await call("add_bill", bill=bill, allow_duplicate=True))["saved"]
+        assert len((await call("spending_summary"))["possible_duplicates_counted"]) == 1
+    use_mcp(steps)
+
+
+def test_mcp_corrections_change_only_what_was_sent():
+    async def steps(call):
+        usd = BILL | {"currency": "USD", "category": "travel", "total": 80}
+        saved = await call("add_bill", bill=usd, unclear_fields=["total", "vendor"], paid=True)
+        assert "Hard to read: total, vendor" in saved["bill"]["warnings"] and "update_bill" in saved["message"]
+        fixed = (await call("update_bill", bill_id=1, changes={"total": 50}))["bill"]
+        assert (fixed["total"], fixed["currency"], fixed["category"], fixed["paid"]) == (50, "USD", "travel", True)
+        assert fixed["warnings"] == ["Hard to read: vendor"] and not fixed["reviewed"]
+        done = (await call("update_bill", bill_id=1, changes={}, confirmed_by_user=True))["bill"]
+        assert done["reviewed"] and done["warnings"] == [] and done["items"] == fixed["items"]
+        assert not (await call("update_bill", bill_id=1, changes={"vendor": "Tea Stall"}))["bill"]["reviewed"]
+        assert (await call("update_bill", bill_id=1, changes={"bill_date": None}))["bill"]["bill_date"] is None
+        assert "Nothing to change" in await call("update_bill", bill_id=1, changes={})
+        assert "amount" in await call("update_bill", bill_id=1, changes={"amount": 5})  # unknown field
+        assert "no bill #9" in await call("update_bill", bill_id=9, changes={"total": 5})
+    use_mcp(steps)
+
+
+def test_mcp_search_says_how_many_there_are():
+    async def steps(call):
+        for n in range(3):
+            await call("add_bill", bill=BILL | {"invoice_number": str(n)})
+        result = await call("search_bills", limit=2)
+        assert (result["found"], result["shown"], result["bills"][0]["items"]) == (3, 2, ["Tea"])
+        assert "after end" in await call("search_bills", start="2026-12-02", end="2026-12-01")
+    use_mcp(steps)
+
+
+def test_mcp_inbox(photo, tmp_path):
+    async def steps(call):
+        (tmp_path / "inbox").mkdir()
+        (tmp_path / "inbox" / "a.jpg").write_bytes(photo())
+        assert (await call("list_inbox"))["files"] == [{"name": "a.jpg", "saved_as_bill": None}]
+        assert "add_bill" in await call("read_bill_file", file_name="a.jpg")  # no key: says what to do instead
+    use_mcp(steps)

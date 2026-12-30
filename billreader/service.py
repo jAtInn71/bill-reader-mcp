@@ -4,14 +4,36 @@ import sqlite3
 from pathlib import Path
 
 from . import config, db
-from .extract import ReadError, file_type, read_bill
-from .models import Bill
+from .extract import MAX_FILE_BYTES, ReadError, file_type, read_bill
+from .models import Bill, BillChanges
 
 
 def file_path(file_hash: str) -> Path:
     folder = config.data_dir() / "files"
     folder.mkdir(exist_ok=True)
     return folder / file_hash
+
+
+def change_bill(bill_id: int, changes: BillChanges, *, confirmed: bool) -> dict | None:
+    """Change only the given fields. Unless the user confirmed the bill, it goes back to 'not reviewed'."""
+    old = db.get_bill(bill_id)
+    if not old:
+        return None
+    new = changes.model_dump(exclude_unset=True)
+    new = {k: v for k, v in new.items() if v is not None or k not in ("currency", "category", "items")}
+    bill = Bill(**{k: old[k] for k in Bill.model_fields} | new)
+    unclear = [] if confirmed else [f for f in db.unclear_fields(bill_id) if f not in new]
+    return db.update_bill(bill_id, bill, paid=old["paid"], reviewed=confirmed, unclear=unclear)
+
+
+def inbox_files() -> list[dict]:
+    files = sorted(p for p in config.inbox_dir().iterdir() if p.is_file() and not p.name.startswith("."))
+    found = []
+    for path in files:
+        small = path.stat().st_size <= MAX_FILE_BYTES
+        bill = db.find_by_hash(hashlib.sha256(path.read_bytes()).hexdigest()) if small else None
+        found.append({"name": path.name, "saved_as_bill": bill["id"] if bill else None})
+    return found
 
 
 def import_file(data: bytes, *, allow_blank: bool = False) -> dict:
@@ -28,7 +50,7 @@ def import_file(data: bytes, *, allow_blank: bool = False) -> dict:
     try:
         if not db.claim_ai_read(config.max_reads_per_day()):
             raise ReadError("Today's limit for automatic reading has been reached.")
-        result = read_bill(data)
+        result = read_bill(data, may_look_again=lambda: db.claim_ai_read(config.max_reads_per_day()))
         bill, unclear = Bill(**result.model_dump(exclude={"is_bill", "unclear_fields"})), result.unclear_fields
     except ReadError as error:
         if not allow_blank:

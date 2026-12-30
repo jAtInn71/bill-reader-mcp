@@ -1,4 +1,4 @@
-"""Measure how accurately the AI reads bills. Each bill is one paid AI call.
+"""Measure how accurately the AI reads bills. Each bill is one paid AI call, or two if the checks fail.
 
 python evals/run_eval.py --limit 5        quick, cheap check
 python evals/run_eval.py                  all sample bills
